@@ -39,9 +39,14 @@ OFF = TetheringOperationalState.OFF
 RESTORE_HINT = 'If this app crashed, re-enable Wi-Fi auto-connect with: netsh wlan set autoconfig enabled=yes interface="Wi-Fi"'
 
 
+# When the app runs without a console (double-clicked, or reopened as admin), its stdin handle can be invalid and
+# subprocess crashes reading it (WinError 6). Give the child every handle explicitly, and no console window of its own.
+QUIET = dict(capture_output=True, text=True, stdin=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
+
+
 def upstream_wifi():
     """Band/channel of the PC's own Wi-Fi link from netsh, or None if not on Wi-Fi."""
-    out = subprocess.run(["netsh", "wlan", "show", "interfaces"], capture_output=True, text=True).stdout
+    out = subprocess.run(["netsh", "wlan", "show", "interfaces"], **QUIET).stdout
     return parse_netsh(out)
 
 
@@ -271,7 +276,7 @@ def tune(mode, dry):
         sys.exit(f"{mode} changes driver settings: run from an admin terminal (or add --dry-run).")
     script = TUNE.replace("__MODE__", mode).replace("__DRY__", str(dry)).replace("__BACKUP_KEY__", BACKUP_KEY)
     # no -ExecutionPolicy flag: execution policy only applies to .ps1 files, not -Command
-    r = subprocess.run(["powershell", "-NoProfile", "-Command", script], capture_output=True, text=True)
+    r = subprocess.run(["powershell", "-NoProfile", "-Command", script], **QUIET)
     print((r.stdout + r.stderr).rstrip())  # through print() so the GUI log sees it too
     if r.returncode:
         sys.exit(f"{mode} stopped on the error above. Your backup (if any) was not removed.")
