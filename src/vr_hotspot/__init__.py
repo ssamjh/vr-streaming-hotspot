@@ -1,4 +1,4 @@
-﻿"""VR hotspot: share the current internet connection over a Windows Mobile Hotspot locked to 5 or 6 GHz.
+"""VR hotspot: share the current internet connection over a Windows Mobile Hotspot locked to 5 or 6 GHz.
 
 Usage:
   vr-hotspot status
@@ -96,7 +96,7 @@ async def quiet_station(mgr, cfg, band, w):
         w.set(wlan.AUTOCONF_ENABLED, True)
         await bring_up(mgr, cfg, band)
         return False
-    print("Wi-Fi client: auto-config off (no scanning/auto-join). Restored when you press Ctrl+C.")
+    print("Wi-Fi client: auto-config off (no scanning/auto-join). Restored when the hotspot stops.")
     print(RESTORE_HINT)
     return True
 
@@ -130,7 +130,7 @@ async def start(band_key, ssid, password):
     restore_autoconf = False
     try:
         restore_autoconf = await quiet_station(mgr, cfg, band, w)
-        print("Running. Press Ctrl+C to stop the hotspot.")
+        print("Running. Stop with Ctrl+C or the Stop button.")
         while True:  # watchdog: Windows drops the hotspot on sleep/adapter resets; bring it straight back
             await asyncio.sleep(5)
             if mgr.tethering_operational_state == OFF:
@@ -270,23 +270,18 @@ def tune(mode, dry):
     if not dry and not ctypes.windll.shell32.IsUserAnAdmin():
         sys.exit(f"{mode} changes driver settings: run from an admin terminal (or add --dry-run).")
     script = TUNE.replace("__MODE__", mode).replace("__DRY__", str(dry)).replace("__BACKUP_KEY__", BACKUP_KEY)
-    if subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script]).returncode:
+    r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script], capture_output=True, text=True)
+    print((r.stdout + r.stderr).rstrip())  # through print() so the GUI log sees it too
+    if r.returncode:
         sys.exit(f"{mode} stopped on the error above. Your backup (if any) was not removed.")
 
 
 def main():
-    if sys.argv[1:] or not getattr(sys, "frozen", False):
+    if sys.argv[1:]:
         return run(sys.argv[1:])
-    # Double-clicked exe: start on 5 GHz, and keep the console open so errors stay readable.
-    try:
-        run(["start"])
-    except SystemExit as e:
-        if e.code not in (None, 0):
-            print(e.code)
-    try:
-        input("\nPress Enter to close...")
-    except (KeyboardInterrupt, EOFError):
-        pass
+    from vr_hotspot import gui  # no arguments (e.g. double-clicked exe): open the window
+
+    gui.App().root.mainloop()
 
 
 def run(argv):

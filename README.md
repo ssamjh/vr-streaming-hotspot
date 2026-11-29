@@ -17,14 +17,15 @@ It uses Windows' built-in Mobile Hotspot through Microsoft's [`pywinrt`](https:/
 
 Get `vr-hotspot.exe` from the [latest release](https://github.com/ssamjh/vr-streaming-hotspot/releases/latest).
 
-- **Double-click it** to start the hotspot on 5 GHz. It asks for admin rights, which it needs to quiet Wi-Fi scanning. Press Ctrl+C to stop.
-- **From a terminal** it takes the same commands as below, for example `vr-hotspot.exe start --band 6` or `vr-hotspot.exe tune`.
+- **Double-click it** to open the window. It asks for admin rights, which it needs to quiet Wi-Fi scanning. Pick the band, set the name and password, then press **Start**. **Stop** or closing the window turns the hotspot off and puts the Wi-Fi settings back. **Tune Wi-Fi driver…** and **Restore original settings…** do the same as the `tune` and `restore` commands below. The log box shows what the app is doing.
+- **From an admin terminal** it takes the same commands as below, for example `vr-hotspot.exe start --band 6` or `vr-hotspot.exe tune`. Run without arguments, it opens the window. From a non-admin terminal, Windows opens the elevated copy in a separate, hidden console, so you won't see the output.
 - The exe isn't code-signed, so Windows SmartScreen may warn you. Click *More info* → *Run anyway*.
 
 ## Usage (from source)
 
 ```powershell
 uv sync
+uv run vr-hotspot                         # open the window
 uv run vr-hotspot status                  # what your card supports, current state, clients
 uv run vr-hotspot tune --dry-run          # preview one-time driver/power tweaks
 uv run vr-hotspot tune                    # apply them (admin), then reboot
