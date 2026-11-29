@@ -1,0 +1,72 @@
+# vr-streaming-hotspot
+
+Turns a Windows 11 PC into a Wi-Fi hotspot for wireless VR streaming (Virtual Desktop, Steam Link, Air Link). The hotspot is locked to the 5 or 6 GHz band, never 2.4 GHz, and the app switches off the things that cause stutters and dropouts.
+
+It uses Windows' built-in Mobile Hotspot through Microsoft's [`pywinrt`](https://pypi.org/project/winrt-Windows.Networking) bindings, plus `wlanapi.dll` for Wi-Fi client control. There are no drivers or services to install.
+
+## Requirements
+
+- Windows 11. Version 24H2 or later is recommended for the hotspot-priority setting.
+- A Wi-Fi card that can host on 5 GHz. 6 GHz needs a Wi-Fi 6E/7 card.
+- [uv](https://docs.astral.sh/uv/)
+- **Recommended: the PC connected by Ethernet.** If the PC is on Wi-Fi as well, the card has to time-share one radio between your router and the headset, which is the biggest single cause of stutter.
+
+## Usage
+
+```powershell
+uv sync
+uv run vr-hotspot status                  # what your card supports, current state, clients
+uv run vr-hotspot tune --dry-run          # preview one-time driver/power tweaks
+uv run vr-hotspot tune                    # apply them (admin), then reboot
+uv run vr-hotspot start --band 5          # admin terminal; runs until Ctrl+C
+uv run vr-hotspot start --band 6 --ssid MyVR --password "longpassword"
+uv run vr-hotspot stop
+uv run vr-hotspot untune                  # revert tune (admin)
+```
+
+## What it does
+
+### `start`
+
+- **Locks the band.** It sets 5 or 6 GHz and refuses to start if the card can't host on that band.
+- **Gives the hotspot priority** over the PC's own Wi-Fi link, so Windows can move that link off the hotspot's band. This needs Windows 11 24H2 or later.
+- **Keeps the hotspot on.** It turns off Windows' "switch off after 5 minutes with no devices" timer.
+- **Watchdog.** If Windows drops the hotspot, for example after sleep or an adapter reset, the app restarts it within about 5 seconds.
+- **Quiets the PC's Wi-Fi client:**
+  - *PC on Ethernet:* Wi-Fi auto-config is switched off, because a disconnected client scans constantly for networks to join. If the driver needs auto-config for the hotspot, the app detects that and leaves it on.
+  - *PC on Wi-Fi:* background scanning is switched off and media streaming mode on. These only last while the app is running.
+- **Ctrl+C** restores Wi-Fi auto-config and stops the hotspot. If the app crashes, run this to restore auto-config:
+  `netsh wlan set autoconfig enabled=yes interface="Wi-Fi"`
+
+### `tune` (one time, reboot after)
+
+These settings persist. `untune` reverts them.
+
+- Roaming aggressiveness → Disabled or Lowest. Roaming means scanning for a better access point.
+- Miracast/Wi-Fi Direct preferred band → 5 GHz.
+- Packet coalescing off and MIMO power save off, on Intel cards that have them.
+- Wireless adapter power saving → Maximum Performance, on AC and battery.
+- "Allow the computer to turn off this device" → off.
+
+Driver settings your card doesn't have are skipped. Applying these settings briefly restarts the Wi-Fi adapter, so run `tune` before `start`, not during.
+
+## Turn these off yourself while streaming
+
+The app doesn't change these because they affect other things:
+
+- **Bluetooth.** Most Wi-Fi cards share their antenna with Bluetooth. Use a USB Bluetooth dongle or turn Bluetooth off.
+- **Location services.** Windows scans Wi-Fi to work out where you are.
+- **Nearby sharing, Phone Link and "Projecting to this PC".** These run Wi-Fi Direct discovery.
+- **In the headset:** stay close to the PC with a clear line of sight. The Quest uses 80 MHz channels at most.
+
+## Limits
+
+- You can pick the band but not a specific channel. Windows doesn't expose channel selection for Mobile Hotspot.
+- The upstream Wi-Fi warning reads `netsh` output, so it only works on English-language Windows.
+- If the PC has more than one Wi-Fi card, the app uses the first one.
+
+## Tests
+
+```powershell
+uv run python tests/test_parse.py
+```

@@ -1,0 +1,22 @@
+﻿[project]
+name = "vr-streaming-hotspot"
+version = "0.1.0"
+description = "Windows 11 Mobile Hotspot locked to 5/6 GHz and tuned for VR streaming"
+authors = [
+    { name = "ssamjh", email = "sam@sjh.at" }
+]
+requires-python = ">=3.15"
+dependencies = [
+    "winrt-runtime>=4.2.1",
+    "winrt-windows-foundation>=4!10.0.28000.2957",
+    "winrt-windows-foundation-collections>=4!10.0.28000.2957",
+    "winrt-windows-networking-connectivity>=4!10.0.28000.2957",
+    "winrt-windows-networking-networkoperators>=4!10.0.28000.2957",
+]
+
+[project.scripts]
+vr-hotspot = "vr_hotspot:main"
+
+[build-system]
+requires = ["uv_build>=0.13.10,<0.14.0"]
+build-backend = "uv_build"
