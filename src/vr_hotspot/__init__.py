@@ -270,7 +270,8 @@ def tune(mode, dry):
     if not dry and not ctypes.windll.shell32.IsUserAnAdmin():
         sys.exit(f"{mode} changes driver settings: run from an admin terminal (or add --dry-run).")
     script = TUNE.replace("__MODE__", mode).replace("__DRY__", str(dry)).replace("__BACKUP_KEY__", BACKUP_KEY)
-    r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script], capture_output=True, text=True)
+    # no -ExecutionPolicy flag: execution policy only applies to .ps1 files, not -Command
+    r = subprocess.run(["powershell", "-NoProfile", "-Command", script], capture_output=True, text=True)
     print((r.stdout + r.stderr).rstrip())  # through print() so the GUI log sees it too
     if r.returncode:
         sys.exit(f"{mode} stopped on the error above. Your backup (if any) was not removed.")

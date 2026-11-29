@@ -2,6 +2,7 @@
 
 import asyncio
 import ctypes
+import os
 import queue
 import sys
 import threading
@@ -81,9 +82,18 @@ class App:
         f.rowconfigure(5, weight=1)
         if not bands:
             print("This Wi-Fi card can't host a 5 or 6 GHz hotspot (or there's no connection to share).")
-        if not ctypes.windll.shell32.IsUserAnAdmin():
-            print("Not running as admin: the hotspot works, but Wi-Fi scan quieting and Tune/Restore need admin.")
         self.tick()
+
+    def is_admin(self, why):
+        """True if already admin. Otherwise offer to reopen this window as admin; the exe never asks at launch."""
+        if ctypes.windll.shell32.IsUserAnAdmin():
+            return True
+        if messagebox.askyesno("Admin needed", f"{why} needs admin rights. Reopen as admin?"):
+            # Nuitka build: sys.executable is a stand-in python.exe, argv[0] is our real exe. From source: reopen the module.
+            exe, args = (os.path.abspath(sys.argv[0]), "") if "__compiled__" in globals() else (sys.executable, "-m vr_hotspot")
+            if ctypes.windll.shell32.ShellExecuteW(None, "runas", exe, args, None, 1) > 32:
+                self.root.destroy()
+        return False
 
     def load_config(self):
         try:
@@ -114,6 +124,8 @@ class App:
     def start(self):
         if len(self.password.get()) < 8:
             return messagebox.showerror("Password", "The password needs at least 8 characters.")
+        if not self.is_admin("Quieting Wi-Fi scanning while streaming"):
+            return
         self.done.clear()
         coro = hs.start(self.band.get().split()[0], self.ssid.get().strip() or None, self.password.get())
         self.job = asyncio.run_coroutine_threadsafe(self.guarded(coro), self.loop)
@@ -129,7 +141,7 @@ class App:
         text = ("Apply the streaming driver/power settings? Your current settings are backed up first. "
                 "The Wi-Fi adapter restarts briefly; reboot afterwards." if mode == "tune" else
                 "Put back the settings saved before Tune? The Wi-Fi adapter restarts briefly; reboot afterwards.")
-        if not messagebox.askyesno(mode.title(), text):
+        if not self.is_admin("Changing Wi-Fi driver settings") or not messagebox.askyesno(mode.title(), text):
             return
         self.busy = True
 

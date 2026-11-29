@@ -15,11 +15,14 @@ It uses Windows' built-in Mobile Hotspot through Microsoft's [`pywinrt`](https:/
 
 ## Download (no Python needed)
 
-Get `vr-hotspot.exe` from the [latest release](https://github.com/ssamjh/vr-streaming-hotspot/releases/latest).
+Download `vr-streaming-hotspot-<version>-windows-x64.zip` from the [latest release](https://github.com/ssamjh/vr-streaming-hotspot/releases/latest). Extract the whole folder and run `vr-hotspot.exe` from inside it. The exe needs the other files in that folder.
 
-- **Double-click it** to open the window. It asks for admin rights, which it needs to quiet Wi-Fi scanning. Pick the band, set the name and password, then press **Start**. **Stop** or closing the window turns the hotspot off and puts the Wi-Fi settings back. **Tune Wi-Fi driver…** and **Restore original settings…** do the same as the `tune` and `restore` commands below. The log box shows what the app is doing.
-- **From an admin terminal** it takes the same commands as below, for example `vr-hotspot.exe start --band 6` or `vr-hotspot.exe tune`. Run without arguments, it opens the window. From a non-admin terminal, Windows opens the elevated copy in a separate, hidden console, so you won't see the output.
-- The exe isn't code-signed, so Windows SmartScreen may warn you. Click *More info* → *Run anyway*.
+- **Double-click `vr-hotspot.exe`** to open the window. Pick the band, set the name and password, then press **Start**. **Stop** or closing the window turns the hotspot off and puts the Wi-Fi settings back. **Tune Wi-Fi driver…** and **Restore original settings…** do the same as the `tune` and `restore` commands below. The log box shows what the app is doing.
+- **Admin rights:** the app doesn't ask for admin when it opens. The first time you press Start, Tune or Restore, it offers to reopen itself as admin, which it needs to quiet Wi-Fi scanning and change driver settings.
+- **From a terminal** it takes the same commands as below, for example `vr-hotspot.exe status` or `vr-hotspot.exe start --band 6`, and prints to that terminal. Use an admin terminal for `start`, `tune` and `restore`.
+- The app isn't code-signed, so Windows SmartScreen may warn you. Click *More info* → *Run anyway*.
+
+The release is built with [Nuitka](https://nuitka.net/), which compiles the Python to C, by `build.ps1` in this repo. It's a normal folder app, not a self-extracting exe.
 
 ## Usage (from source)
 
