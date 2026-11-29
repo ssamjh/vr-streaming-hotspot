@@ -31,7 +31,7 @@ uv run vr-hotspot tune                    # apply them (admin), then reboot
 uv run vr-hotspot start --band 5          # admin terminal; runs until Ctrl+C
 uv run vr-hotspot start --band 6 --ssid MyVR --password "longpassword"
 uv run vr-hotspot stop
-uv run vr-hotspot untune                  # revert tune (admin)
+uv run vr-hotspot restore                 # put your original settings back (admin)
 ```
 
 ## What it does
@@ -50,7 +50,7 @@ uv run vr-hotspot untune                  # revert tune (admin)
 
 ### `tune` (one time, reboot after)
 
-These settings persist. `untune` reverts them.
+These settings persist until you run `restore`.
 
 - Roaming aggressiveness → Disabled or Lowest. Roaming means scanning for a better access point.
 - Miracast/Wi-Fi Direct preferred band → 5 GHz.
@@ -59,6 +59,16 @@ These settings persist. `untune` reverts them.
 - "Allow the computer to turn off this device" → off.
 
 Driver settings your card doesn't have are skipped. Applying these settings briefly restarts the Wi-Fi adapter, so run `tune` before `start`, not during.
+
+### Backup and `restore`
+
+Before `tune` changes anything, it saves your current values to the registry at `HKEY_LOCAL_MACHINE\SOFTWARE\vr-streaming-hotspot\backup`. The backup isn't stored next to the exe, so deleting or moving the app's folder doesn't lose it.
+
+- **Only the first `tune` saves a backup.** Running `tune` again never overwrites it, so the backup always holds your settings from before the app touched them.
+- **`restore`** puts those exact values back, then deletes the backup. Reboot afterwards. `untune` still works as another name for it.
+- `status` shows whether a backup exists and when it was made, and `restore --dry-run` previews what it would do.
+- `restore` won't run if the backup was made for a different Wi-Fi card, or if `tune` was interrupted while saving it. If anything fails part-way, the backup is kept.
+- With no backup, for example if you tuned with v0.1.0, `restore` falls back to the driver's and Windows' default values.
 
 ## Turn these off yourself while streaming
 

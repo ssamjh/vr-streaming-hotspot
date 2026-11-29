@@ -4,7 +4,8 @@ Usage:
   vr-hotspot status
   vr-hotspot start [--band 5|6] [--ssid NAME] [--password PASS]   runs until Ctrl+C (run as admin)
   vr-hotspot stop
-  vr-hotspot tune [--dry-run] / untune                              one-time driver + power tweaks (admin)
+  vr-hotspot tune [--dry-run]       one-time driver + power tweaks; backs up your originals first (admin)
+  vr-hotspot restore [--dry-run]    put the backed-up originals back (admin)
 """
 
 import argparse
@@ -13,6 +14,7 @@ import ctypes
 import re
 import subprocess
 import sys
+import winreg
 
 from winrt.windows.networking.connectivity import NetworkInformation
 from winrt.windows.networking.networkoperators import (
@@ -164,50 +166,112 @@ def status():
     w = wlan.Wlan()
     print(f"Wi-Fi card: {w.name}, auto-config {'on' if w.get(wlan.AUTOCONF_ENABLED) else 'OFF'}")
     w.close()
+    created = backup_info()
+    print(f"Driver backup: {f'saved {created} (undo tune with restore)' if created else 'none'}")
 
 
+BACKUP_KEY = r"SOFTWARE\vr-streaming-hotspot\backup"  # HKLM, so it outlives the exe's folder
+
+# tune: back up the original values (once, never overwritten), then apply. restore: put the backup back, then delete it.
 # Driver "Advanced" properties that cause scans, power naps or latency. Names vary by vendor; missing ones are skipped.
-# Each entry: display name -> regexes tried in order against the driver's allowed values.
 TUNE = r"""
-$dry = [bool]::Parse('{dry}')  # CIM cmdlets ignore -WhatIf, so every write below checks $dry
+$ErrorActionPreference = 'Stop'  # any failure aborts before the backup is deleted
+$mode = '__MODE__'; $dry = [bool]::Parse('__DRY__')  # CIM cmdlets ignore -WhatIf, so every write checks $dry
+$bk = 'HKLM:\__BACKUP_KEY__'
+$sub = '19cbb8fa-5279-450e-9fac-8a3d5fedd0c1'; $set = '12bbebe6-58d6-4636-95bb-3217ef867c1a'  # Wireless Adapter Settings > Power Saving Mode
 $a = Get-NetAdapter -Physical | Where-Object NdisPhysicalMedium -eq 9 | Select-Object -First 1  # 9 = Native 802.11
-if (-not $a) {{ throw 'No Wi-Fi adapter found' }}
-$want = [ordered]@{{
+if (-not $a) { throw 'No Wi-Fi adapter found' }
+# Device Manager > Power Management > "Allow the computer to turn off this device" lives in the adapter's class key
+$key = (Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}' -ErrorAction SilentlyContinue |
+  Where-Object { (Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue).NetCfgInstanceId -eq $a.InterfaceGuid }).PSPath
+$want = [ordered]@{   # display name -> regexes tried in order against the driver's allowed values
   'Roaming Aggressiveness' = 'Disabled','Lowest'   # roaming = scanning for a better AP
-  'Miracast prefer band'   = '5G'                   # Wi-Fi Direct side (hotspot shares it) off 2.4
+  'Miracast prefer band'   = '5G'                   # Wi-Fi Direct side off 2.4
   'MIMO Power Save Mode'   = 'No SMPS'
   'U-APSD Support'         = 'Disabled'
   'Packet Coalescing'      = 'Disabled'             # batches packets = added latency
   'Throughput Booster'     = 'Enabled'
-}}
-foreach ($k in $want.Keys) {{
-  $p = Get-NetAdapterAdvancedProperty -Name $a.Name -DisplayName $k -ErrorAction SilentlyContinue
-  if (-not $p) {{ continue }}
-  if ('{mode}' -eq 'untune') {{ if (-not $dry) {{ Reset-NetAdapterAdvancedProperty -Name $a.Name -DisplayName $k }}; "$k -> driver default"; continue }}
-  foreach ($pat in $want[$k]) {{
-    $v = $p.ValidDisplayValues | Where-Object {{ $_ -match $pat }} | Select-Object -First 1
-    if ($v) {{ if (-not $dry -and $v -ne $p.DisplayValue) {{ Set-NetAdapterAdvancedProperty -Name $a.Name -DisplayName $k -DisplayValue $v }}; "$k : $($p.DisplayValue) -> $v"; break }}
-  }}
-}}
-# Wireless Adapter Settings > Power Saving Mode (0 = Maximum Performance; Windows default on battery is 2)
-$pm = if ('{mode}' -eq 'untune') {{ 2 }} else {{ 0 }}
-if (-not $dry) {{ powercfg /setacvalueindex SCHEME_CURRENT 19cbb8fa-5279-450e-9fac-8a3d5fedd0c1 12bbebe6-58d6-4636-95bb-3217ef867c1a 0; powercfg /setdcvalueindex SCHEME_CURRENT 19cbb8fa-5279-450e-9fac-8a3d5fedd0c1 12bbebe6-58d6-4636-95bb-3217ef867c1a $pm; powercfg /setactive SCHEME_CURRENT }}
-"Wireless power saving: AC 0, DC $pm"
-# Device Manager > Power Management > "Allow the computer to turn off this device" (24 = never). Needs reboot.
-$key = Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{{4d36e972-e325-11ce-bfc1-08002be10318}}' -ErrorAction SilentlyContinue |
-  Where-Object {{ (Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue).NetCfgInstanceId -eq $a.InterfaceGuid }}
-if ($dry) {{ }} elseif ('{mode}' -eq 'untune') {{ Remove-ItemProperty $key.PSPath PnPCapabilities -ErrorAction SilentlyContinue }}
-else {{ Set-ItemProperty $key.PSPath PnPCapabilities 24 -Type DWord }}
-"Device power-off: $(if ('{mode}' -eq 'untune') {{ 'default' }} else {{ 'disabled' }}) (reboot to apply)"
-"Note: changing driver properties briefly restarts the Wi-Fi adapter. Run this before 'start', not during."
+}
+function Set-Adv($name, $value) {  # skip unchanged values: every set restarts the adapter
+  $p = Get-NetAdapterAdvancedProperty -Name $a.Name -DisplayName $name
+  if (-not $dry -and $p.DisplayValue -ne $value) { Set-NetAdapterAdvancedProperty -Name $a.Name -DisplayName $name -DisplayValue $value }
+  "  $name : $($p.DisplayValue) -> $value"
+}
+function Set-Power($scheme, $ac, $dc) {
+  if (-not $dry) { powercfg /setacvalueindex $scheme $sub $set $ac; powercfg /setdcvalueindex $scheme $sub $set $dc; powercfg /setactive SCHEME_CURRENT }
+  "  Wireless power saving (0 = max performance): AC $ac, DC $dc"
+}
+function Set-Pnp($value) {
+  if (-not $dry -and $key) { if ($null -eq $value) { Remove-ItemProperty $key PnPCapabilities -ErrorAction SilentlyContinue } else { Set-ItemProperty $key PnPCapabilities $value -Type DWord } }
+  "  Device power-off (PnPCapabilities): $(if ($null -eq $value) { 'Windows default' } else { $value }) (reboot to apply)"
+}
+
+if ($mode -eq 'tune') {
+  $props = @($want.Keys | ForEach-Object { Get-NetAdapterAdvancedProperty -Name $a.Name -DisplayName $_ -ErrorAction SilentlyContinue })
+  if (Test-Path $bk) { "Backup from $((Get-ItemProperty $bk).Created) already exists: keeping it, so 'restore' still returns your original settings." }
+  else {
+    $scheme = [regex]::Match((powercfg /getactivescheme), '[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}').Value
+    $ix = @([regex]::Matches(((powercfg /query $scheme $sub $set) -join ' '), '0x[0-9a-fA-F]+') | Select-Object -Last 2 | ForEach-Object { [Convert]::ToInt32($_.Value, 16) })  # last two = current AC, DC
+    $pnp = if ($key) { (Get-ItemProperty $key -ErrorAction SilentlyContinue).PnPCapabilities }
+    "Backing up current settings to $bk$(if ($dry) { ' (dry run: not written)' }):"
+    $props | ForEach-Object { "  $($_.DisplayName) = $($_.DisplayValue)" }
+    "  Wireless power saving: AC $($ix[0]), DC $($ix[1]) (scheme $scheme)"
+    "  PnPCapabilities = $(if ($null -eq $pnp) { 'not set' } else { $pnp })"
+    if (-not $dry) {
+      New-Item $bk -Force | Out-Null
+      Set-ItemProperty $bk AdapterGuid $a.InterfaceGuid; Set-ItemProperty $bk AdapterName $a.InterfaceDescription
+      Set-ItemProperty $bk PowerScheme $scheme; Set-ItemProperty $bk PowerAC $ix[0] -Type DWord; Set-ItemProperty $bk PowerDC $ix[1] -Type DWord
+      if ($null -ne $pnp) { Set-ItemProperty $bk PnPCapabilities $pnp -Type DWord }
+      $props | ForEach-Object { Set-ItemProperty $bk "adv:$($_.DisplayName)" $_.DisplayValue }
+      Set-ItemProperty $bk Created (Get-Date -Format 'yyyy-MM-dd HH:mm')  # written last: marks the backup complete
+    }
+  }
+  "Applying streaming settings:"
+  foreach ($p in $props) {
+    $v = foreach ($pat in $want[$p.DisplayName]) { $p.ValidDisplayValues | Where-Object { $_ -match $pat } | Select-Object -First 1 }
+    if ($v) { Set-Adv $p.DisplayName @($v)[0] }
+  }
+  Set-Power SCHEME_CURRENT 0 0
+  Set-Pnp 24
+}
+elseif (Test-Path $bk) {
+  $b = Get-ItemProperty $bk
+  if (-not $b.Created) { throw "Backup at $bk is incomplete (tune was interrupted). Not restoring from it." }
+  if ($b.AdapterGuid -ne $a.InterfaceGuid) { throw "Backup is for a different Wi-Fi adapter ($($b.AdapterName)). Not restoring." }
+  "Restoring settings backed up $($b.Created):"
+  foreach ($n in @($b.PSObject.Properties.Name -like 'adv:*')) { Set-Adv $n.Substring(4) $b.$n }
+  Set-Power $b.PowerScheme $b.PowerAC $b.PowerDC
+  Set-Pnp $b.PnPCapabilities
+  if (-not $dry) { Remove-Item (Split-Path $bk) -Recurse; "Backup used and removed." }
+}
+else {
+  "No backup found (settings were tuned by v0.1.0, or never tuned). Resetting to driver defaults instead:"
+  foreach ($k in $want.Keys) {
+    if (Get-NetAdapterAdvancedProperty -Name $a.Name -DisplayName $k -ErrorAction SilentlyContinue) {
+      if (-not $dry) { Reset-NetAdapterAdvancedProperty -Name $a.Name -DisplayName $k }; "  $k -> driver default"
+    }
+  }
+  Set-Power SCHEME_CURRENT 0 2  # Windows defaults
+  Set-Pnp $null
+}
+"Note: changing driver properties briefly restarts the Wi-Fi adapter. Do this before 'start', not during."
 """
+
+
+def backup_info():
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, BACKUP_KEY) as k:
+            return winreg.QueryValueEx(k, "Created")[0]
+    except OSError:
+        return None
 
 
 def tune(mode, dry):
     if not dry and not ctypes.windll.shell32.IsUserAnAdmin():
-        sys.exit("tune/untune changes driver settings: run from an admin terminal (or add --dry-run).")
-    script = TUNE.format(mode=mode, dry=dry)
-    subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script], check=True)
+        sys.exit(f"{mode} changes driver settings: run from an admin terminal (or add --dry-run).")
+    script = TUNE.replace("__MODE__", mode).replace("__DRY__", str(dry)).replace("__BACKUP_KEY__", BACKUP_KEY)
+    if subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script]).returncode:
+        sys.exit(f"{mode} stopped on the error above. Your backup (if any) was not removed.")
 
 
 def main():
@@ -230,8 +294,8 @@ def run(argv):
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("status")
     sub.add_parser("stop")
-    sub.add_parser("untune")
-    sub.add_parser("tune").add_argument("--dry-run", action="store_true", help="show what would change")
+    for name, aliases in (("tune", []), ("restore", ["untune"])):
+        sub.add_parser(name, aliases=aliases).add_argument("--dry-run", action="store_true", help="show what would change")
     s = sub.add_parser("start")
     s.add_argument("--band", choices=BANDS, default="5")
     s.add_argument("--ssid")
@@ -241,8 +305,8 @@ def run(argv):
         status()
     elif a.cmd == "stop":
         asyncio.run(stop())
-    elif a.cmd in ("tune", "untune"):
-        tune(a.cmd, getattr(a, "dry_run", False))
+    elif a.cmd in ("tune", "restore", "untune"):
+        tune("tune" if a.cmd == "tune" else "restore", a.dry_run)
     else:
         try:
             asyncio.run(start(a.band, a.ssid, a.password))
