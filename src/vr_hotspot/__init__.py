@@ -65,9 +65,17 @@ def manager():
     return profile, NetworkOperatorTetheringManager.create_from_connection_profile(profile)
 
 
+HINTS = {
+    "WI_FI_DEVICE_OFF": "Wi-Fi is switched off. Turn it on in Quick Settings (Win+A).",
+    "BAND_INTERFERENCE": "The card can't host this band while the PC's own Wi-Fi uses another. Use Ethernet or pick 5 GHz.",
+    "RADIO_RESTRICTION": "The card's radio can't host this band (6 GHz needs 2x2 / dual radio).",
+}
+
+
 def check(result, what):
     if result.status != TetheringOperationStatus.SUCCESS:
-        sys.exit(f"{what} failed: {TetheringOperationStatus(result.status).name} {result.additional_error_message or ''}")
+        name = TetheringOperationStatus(result.status).name
+        sys.exit(f"{what} failed: {name}. {HINTS.get(name, '')} {result.additional_error_message or ''}".strip())
 
 
 async def bring_up(mgr, cfg, band):
@@ -79,7 +87,8 @@ async def bring_up(mgr, cfg, band):
         check(await mgr.start_tethering_async(s), "Start")
     else:
         check(await mgr.start_tethering_async(), "Start")
-    await mgr.disable_no_connections_timeout_async()  # stop Windows killing it 5 min after headset sleeps
+    # stop Windows killing it 5 min after the headset sleeps (a static method: on the class, not the manager)
+    await NetworkOperatorTetheringManager.disable_no_connections_timeout_async()
 
 
 async def quiet_station(mgr, cfg, band, w):
@@ -128,12 +137,12 @@ async def start(band_key, ssid, password):
         cfg.passphrase = password
     cfg.band = band
     await mgr.configure_access_point_async(cfg)
-    await bring_up(mgr, cfg, band)
-    print(f"Hotspot '{cfg.ssid}' up on {band_key} GHz, sharing '{profile.profile_name}'. Password: {cfg.passphrase}")
 
     w = wlan.Wlan()
     restore_autoconf = False
-    try:
+    try:  # starts here so a failure anywhere after the hotspot comes up still turns it off
+        await bring_up(mgr, cfg, band)
+        print(f"Hotspot '{cfg.ssid}' up on {band_key} GHz, sharing '{profile.profile_name}'. Password: {cfg.passphrase}")
         restore_autoconf = await quiet_station(mgr, cfg, band, w)
         print("Running. Stop with Ctrl+C or the Stop button.")
         while True:  # watchdog: Windows drops the hotspot on sleep/adapter resets; bring it straight back
@@ -146,14 +155,27 @@ async def start(band_key, ssid, password):
             w.set(wlan.AUTOCONF_ENABLED, True)
             print("Wi-Fi auto-config restored.")
         w.close()
-        await mgr.stop_tethering_async()
-        print("Hotspot stopped.")
+        if mgr.tethering_operational_state != OFF:  # skip when the start itself failed
+            await stop_hotspot(mgr)
+
+
+async def stop_hotspot(mgr):
+    for attempt in (1, 2):  # Windows sometimes times out stopping (seen after a failed start); one retry
+        try:
+            r = await mgr.stop_tethering_async()
+            if r.status == TetheringOperationStatus.SUCCESS:
+                return print("Hotspot stopped.")
+            err = TetheringOperationStatus(r.status).name
+        except OSError as e:
+            err = e.strerror or e
+        if attempt == 1:
+            await asyncio.sleep(3)
+    print(f"Could not stop the hotspot ({err}). Turn it off in Settings > Network & internet > Mobile hotspot.")
 
 
 async def stop():
     _, mgr = manager()
-    check(await mgr.stop_tethering_async(), "Stop")
-    print("Hotspot stopped.")
+    await stop_hotspot(mgr)
 
 
 def status():
