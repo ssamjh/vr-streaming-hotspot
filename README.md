@@ -13,7 +13,15 @@ It uses Windows' built-in Mobile Hotspot through Microsoft's [`pywinrt`](https:/
 - [uv](https://docs.astral.sh/uv/)
 - **Recommended: the PC connected by Ethernet.** If the PC is on Wi-Fi as well, the card has to time-share one radio between your router and the headset, which is the biggest single cause of stutter.
 
-## Usage
+## Download (no Python needed)
+
+Get `vr-hotspot.exe` from the [latest release](https://github.com/ssamjh/vr-streaming-hotspot/releases/latest).
+
+- **Double-click it** to start the hotspot on 5 GHz. It asks for admin rights, which it needs to quiet Wi-Fi scanning. Press Ctrl+C to stop.
+- **From a terminal** it takes the same commands as below, for example `vr-hotspot.exe start --band 6` or `vr-hotspot.exe tune`.
+- The exe isn't code-signed, so Windows SmartScreen may warn you. Click *More info* → *Run anyway*.
+
+## Usage (from source)
 
 ```powershell
 uv sync

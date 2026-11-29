@@ -211,6 +211,21 @@ def tune(mode, dry):
 
 
 def main():
+    if sys.argv[1:] or not getattr(sys, "frozen", False):
+        return run(sys.argv[1:])
+    # Double-clicked exe: start on 5 GHz, and keep the console open so errors stay readable.
+    try:
+        run(["start"])
+    except SystemExit as e:
+        if e.code not in (None, 0):
+            print(e.code)
+    try:
+        input("\nPress Enter to close...")
+    except (KeyboardInterrupt, EOFError):
+        pass
+
+
+def run(argv):
     p = argparse.ArgumentParser(prog="vr-hotspot", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("status")
@@ -221,7 +236,7 @@ def main():
     s.add_argument("--band", choices=BANDS, default="5")
     s.add_argument("--ssid")
     s.add_argument("--password")
-    a = p.parse_args()
+    a = p.parse_args(argv)
     if a.cmd == "status":
         status()
     elif a.cmd == "stop":
