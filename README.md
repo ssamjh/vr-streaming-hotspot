@@ -1,5 +1,7 @@
 # vr-streaming-hotspot
 
+> **Disclaimer:** This project was written by [Claude Code](https://claude.com/claude-code), Anthropic's AI coding agent. It changes Wi-Fi driver, power and network settings on your PC. Review the code before running it, and use it at your own risk. Issues and pull requests are turned off, so this repo isn't accepting contributions or support requests.
+
 Turns a Windows 11 PC into a Wi-Fi hotspot for wireless VR streaming (Virtual Desktop, Steam Link, Air Link). The hotspot is locked to the 5 or 6 GHz band, never 2.4 GHz, and the app switches off the things that cause stutters and dropouts.
 
 It uses Windows' built-in Mobile Hotspot through Microsoft's [`pywinrt`](https://pypi.org/project/winrt-Windows.Networking) bindings, plus `wlanapi.dll` for Wi-Fi client control. There are no drivers or services to install.
